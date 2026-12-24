@@ -1,0 +1,47 @@
+name: Windows x64 SOCKS5 build
+on:
+  push:
+    branches: ['build/windows-socks5-26c857cc']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.47.9
+        run: |
+          $sdk = "$env:RUNNER_TEMP\flutter.zip"
+          curl.exe -fsSL --retry 3 https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.9-stable.zip -o $sdk
+          if ((Get-FileHash $sdk).Hash -ne 'd8e2b5977e09082c6440f89dc1aa887b94c8fbcc3b39222797046295a3f68a9e') { throw 'Incorrect SDK hash' }
+          7z x $sdk "-o$env:RUNNER_TEMP" -bso0
+          "$env:RUNNER_TEMP\flutter\bin" >> $env:GITHUB_PATH
+      - name: Build release
+        run: |
+          flutter --no-version-check pub get --enforce-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          flutter --no-version-check build windows --release --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $app = 'build\windows\x64\runner\Release'
+          foreach ($file in 'ProxyPin.exe','flutter_windows.dll','data\app.so','data\icudtl.dat','msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll') {
+            if (!(Test-Path "$app\$file")) { throw "Missing $file" }
+          }
+          New-Item -ItemType Directory -Path dist
+          7z a -tzip dist\ProxyPin-1.4.2-socks5-26c857cc-win-x64.zip "$app\*" -bso0
+      - name: Create per-user installer
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp .github\windows-socks5.iss
+      - name: Upload Windows files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProxyPin-26c857cc
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
